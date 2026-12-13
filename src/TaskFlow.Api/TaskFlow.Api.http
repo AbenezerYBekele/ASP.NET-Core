@@ -1,0 +1,62 @@
+# Requests for the VS Code REST Client or Visual Studio / Rider HTTP client.
+# Run the API first (dotnet run --project src/TaskFlow.Api), then send these in order.
+
+@baseUrl = http://localhost:5286
+@email = demo@example.com
+@password = Passw0rd!
+
+### Health check (no auth)
+GET {{baseUrl}}/health
+
+### Register
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Log in and keep the token
+# @name login
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+###
+@token = {{login.response.body.accessToken}}
+
+### Create a project
+# @name project
+POST {{baseUrl}}/api/projects
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Website relaunch", "description": "Launch the new marketing site" }
+
+###
+@projectId = {{project.response.body.id}}
+
+### Add a task
+# @name task
+POST {{baseUrl}}/api/projects/{{projectId}}/tasks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Write landing page copy", "priority": "High", "dueDate": "2026-12-31" }
+
+###
+@taskId = {{task.response.body.id}}
+
+### List tasks: high priority, not done, soonest due first
+GET {{baseUrl}}/api/projects/{{projectId}}/tasks?priority=High&status=Todo&sort=dueDate&pageSize=10
+Authorization: Bearer {{token}}
+
+### Mark the task done
+PATCH {{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}/status
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "Done" }
+
+### Project summary
+GET {{baseUrl}}/api/projects/{{projectId}}/summary
+Authorization: Bearer {{token}}
