@@ -1,5 +1,6 @@
-# Requests for the VS Code REST Client or Visual Studio / Rider HTTP client.
+# Requests for the VS Code REST Client extension or Visual Studio 2022 (17.12+).
 # Run the API first (dotnet run --project src/TaskFlow.Api), then send these in order.
+# Running the file again is fine: register then answers 400 (email taken), and everything else still works.
 
 @baseUrl = http://localhost:5286
 @email = demo@example.com
@@ -21,42 +22,33 @@ Content-Type: application/json
 
 { "email": "{{email}}", "password": "{{password}}" }
 
-###
-@token = {{login.response.body.accessToken}}
-
 ### Create a project
 # @name project
 POST {{baseUrl}}/api/projects
-Authorization: Bearer {{token}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "name": "Website relaunch", "description": "Launch the new marketing site" }
-
-###
-@projectId = {{project.response.body.id}}
+{ "name": "Website relaunch {{$randomInt 1000 9999}}", "description": "Launch the new marketing site" }
 
 ### Add a task
 # @name task
-POST {{baseUrl}}/api/projects/{{projectId}}/tasks
-Authorization: Bearer {{token}}
+POST {{baseUrl}}/api/projects/{{project.response.body.$.id}}/tasks
+Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "title": "Write landing page copy", "priority": "High", "dueDate": "2026-12-31" }
-
-###
-@taskId = {{task.response.body.id}}
+{ "title": "Write landing page copy", "priority": "High", "dueDate": "2027-12-31" }
 
 ### List tasks: high priority, not done, soonest due first
-GET {{baseUrl}}/api/projects/{{projectId}}/tasks?priority=High&status=Todo&sort=dueDate&pageSize=10
-Authorization: Bearer {{token}}
+GET {{baseUrl}}/api/projects/{{project.response.body.$.id}}/tasks?priority=High&status=Todo&sort=dueDate&pageSize=10
+Authorization: Bearer {{login.response.body.$.accessToken}}
 
 ### Mark the task done
-PATCH {{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}/status
-Authorization: Bearer {{token}}
+PATCH {{baseUrl}}/api/projects/{{project.response.body.$.id}}/tasks/{{task.response.body.$.id}}/status
+Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
 { "status": "Done" }
 
 ### Project summary
-GET {{baseUrl}}/api/projects/{{projectId}}/summary
-Authorization: Bearer {{token}}
+GET {{baseUrl}}/api/projects/{{project.response.body.$.id}}/summary
+Authorization: Bearer {{login.response.body.$.accessToken}}
