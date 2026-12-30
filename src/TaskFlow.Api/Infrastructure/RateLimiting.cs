@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
 namespace TaskFlow.Api.Infrastructure;
@@ -13,7 +15,10 @@ public sealed class RateLimitingOptions
     [Range(1, 100_000)]
     public int PermitLimit { get; init; } = 100;
 
-    /// <summary>Requests per window for each client IP on the /api/auth endpoints (slows password guessing).</summary>
+    /// <summary>
+    /// Requests per window on the /api/auth endpoints (slows password guessing): for each client IP,
+    /// or for each signed-in user on the account endpoints. Token refresh uses <see cref="PermitLimit"/> instead.
+    /// </summary>
     [Range(1, 100_000)]
     public int AuthPermitLimit { get; init; } = 10;
 
@@ -50,7 +55,14 @@ public static class RateLimiting
             limiter.AddPolicy(AuthPolicy, context =>
             {
                 var options = GetOptions(context);
-                return FixedWindow("ip:" + context.Connection.RemoteIpAddress, options.AuthPermitLimit, options.WindowSeconds);
+
+                // Only endpoints that require a signed-in user count per user. Login must always count per IP,
+                // or sending a valid token along would give password guessing a fresh quota.
+                var requiresUser = context.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() is not null;
+                var key = requiresUser
+                    ? "user:" + context.User.GetUserId()
+                    : "ip:" + context.Connection.RemoteIpAddress;
+                return FixedWindow(key, options.AuthPermitLimit, options.WindowSeconds);
             });
 
             limiter.OnRejected = async (context, ct) =>
@@ -77,6 +89,18 @@ public static class RateLimiting
 
         return services;
     }
+
+    /// <summary>
+    /// Applies the strict auth policy to Identity's endpoints, except token refresh: clients refresh in the
+    /// background and a refresh token cannot be guessed, so it must not use up the login quota.
+    /// </summary>
+    public static void RequireAuthRateLimiting(this IEndpointConventionBuilder endpoints) =>
+        endpoints.Add(endpoint =>
+        {
+            var isRefresh = endpoint is RouteEndpointBuilder route
+                && route.RoutePattern.RawText?.EndsWith("/refresh", StringComparison.Ordinal) == true;
+            endpoint.Metadata.Add(new EnableRateLimitingAttribute(isRefresh ? ApiPolicy : AuthPolicy));
+        });
 
     private static RateLimitingOptions GetOptions(HttpContext context) =>
         context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value;

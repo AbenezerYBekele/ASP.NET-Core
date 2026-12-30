@@ -48,7 +48,7 @@ public sealed class TaskService(AppDbContext db, TimeProvider clock)
         }
 
         var total = await tasks.CountAsync(ct);
-        var page = await Sort(tasks, query.Sort)
+        var page = await Sort(tasks, query.Sort ?? TaskQuery.DefaultSort)
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
             .ToListAsync(ct);

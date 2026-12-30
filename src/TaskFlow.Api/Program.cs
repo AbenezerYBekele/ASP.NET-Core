@@ -47,13 +47,18 @@ builder.Services
     })
     .AddJsonOptions(options =>
     {
-        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
+        options.JsonSerializerOptions.Converters.Add(new StrictEnumConverter());
         // Report which field was invalid, but not .NET type names from the exception message.
         options.AllowInputFormatterExceptionMessages = false;
     });
 builder.Services.AddProblemDetails();
+builder.Services.AddTaskFlowForwardedHeaders();
 builder.Services.AddTaskFlowRateLimiting(builder.Configuration);
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
+// The OpenAPI generator reads these options, not the controllers' options above. The built-in converter
+// makes it list the enum names; without it, the document would claim that enums are integers.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer<BearerSecurityTransformer>();
@@ -66,6 +71,9 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: false)
 {
     await app.MigrateDatabaseAsync();
 }
+
+// First, so everything after it sees the client's address and scheme instead of the proxy's.
+app.UseForwardedHeaders();
 
 // Unhandled exceptions and empty error responses become RFC 9457 problem details.
 app.UseExceptionHandler();
@@ -85,7 +93,7 @@ app.UseRateLimiter();
 app.MapGroup("/api/auth")
     .WithTags("Auth")
     .MapIdentityApi<AppUser>()
-    .RequireRateLimiting(RateLimiting.AuthPolicy);
+    .RequireAuthRateLimiting();
 
 app.MapControllers().RequireRateLimiting(RateLimiting.ApiPolicy);
 app.MapHealthChecks("/health");

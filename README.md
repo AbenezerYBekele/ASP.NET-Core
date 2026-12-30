@@ -13,7 +13,7 @@ A REST API for managing projects and tasks, built with **ASP.NET Core 10**. User
 - **Projects**: CRUD, case-insensitive unique names per user (`409 Conflict` on a duplicate), search and paging, and a summary endpoint with counts by status, overdue tasks and completion rate.
 - **Tasks**: CRUD plus a status endpoint. Filter by status, priority and overdue; search title and description; sort by created date, due date, priority or title; page through the results.
 - **Validation** on every input, with errors returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details that name the bad field.
-- **Rate limiting**: per user on the API and per IP on the auth endpoints, with `429` and a `Retry-After` header.
+- **Rate limiting**: per user on the API and per IP on login and registration, with `429` and a `Retry-After` header.
 - **Health check** at `/health` that also checks the database.
 - **OpenAPI document and Swagger UI** in Development, including an Authorize button for bearer tokens.
 
@@ -41,6 +41,19 @@ docker run -p 8080:8080 -v taskflow-data:/app/data taskflow-api
 ```
 
 The container runs as a non-root user. The database and the token-encryption keys are stored in the `taskflow-data` volume, so data and sign-ins survive restarts. Swagger UI is only served in Development; add `-e ASPNETCORE_ENVIRONMENT=Development` to see it.
+
+### Behind a reverse proxy
+
+The login limit counts requests per client IP, so the API must know which proxies to believe about the client's address. A proxy on the same machine is trusted by default. List any other proxy by address or CIDR range:
+
+```bash
+docker run -p 8080:8080 -v taskflow-data:/app/data \
+  -e ForwardedHeaders__KnownProxies__0=10.0.0.5 \
+  -e ForwardedHeaders__KnownNetworks__0=172.16.0.0/12 \
+  taskflow-api
+```
+
+If your proxy is not listed, its `X-Forwarded-For` header is ignored and all of its users share one login limit. Only list proxies you control: a trusted address can claim to be any client.
 
 ### Try it with curl
 
@@ -93,7 +106,9 @@ Identity also maps its account-management endpoints under `/api/auth/manage/...`
 - **Search treats input literally.** `%`, `_` and `\` are escaped before they reach `LIKE`, so searching for `100%` finds "100%" and not "100 anything".
 - **Case-insensitive names at the database level.** The project name column uses SQLite's `NOCASE` collation, so the uniqueness check and the unique index agree that "Website" and "website" are the same name.
 - **Testable time.** Code reads time from an injected `TimeProvider`. Tests use a fake clock, so "overdue" and timestamps are checked exactly instead of approximately.
-- **Errors never leak internals.** Errors are problem details. JSON parse errors name the field (`$.priority`) but not .NET types. Integer values for enums are rejected, so `"priority": 7` can't store an undefined value.
+- **Errors never leak internals.** Errors are problem details. JSON parse errors name the field (`$.priority`) but not .NET types. An enum must be exactly one of its names: `7` and `"Medium, High"` are both rejected, so an undefined value can't be stored.
+- **The database decides races.** Two requests can both find a project name free before either saves. The unique index rejects the second one, and the API turns that into the same `409` as the normal check.
+- **Forwarded headers are only believed from known proxies.** Otherwise a client could send a fake `X-Forwarded-For` with every request and never reach the login limit.
 - **Migrations run on startup** for a single-instance, zero-setup deployment. With several instances, run them as a deployment step instead (for example with an EF Core migration bundle).
 
 ## Tests
@@ -102,16 +117,16 @@ Identity also maps its account-management endpoints under `/api/auth/manage/...`
 dotnet test
 ```
 
-48 tests:
+61 tests:
 
 - **Integration tests.** These start the real application in memory with `WebApplicationFactory`: the real middleware, Identity, EF Core and migrations, against a private in-memory SQLite database and a fake clock. They cover:
   - authentication (401, account lockout)
   - validation (400s that name the field)
-  - conflicts (409)
+  - conflicts (409), including two requests racing for the same name
   - the ownership rules, by attempting every endpoint as a second user
   - filtering, search, sorting and paging
   - cascade deletes
-  - per-user rate limiting
+  - rate limiting per user and per client IP, including forged `X-Forwarded-For` headers
 - **Unit tests** for the task status and overdue rules.
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request. It checks formatting, builds with warnings as errors, verifies the EF Core migrations match the model, and runs the tests.
@@ -125,7 +140,7 @@ src/TaskFlow.Api/
   Domain/           Entities and their rules (Project, TaskItem, AppUser)
   Contracts/        Request and response types, with validation attributes
   Data/             EF Core DbContext, migrations, UTC DateTime converter
-  Infrastructure/   Rate limiting, OpenAPI security scheme, startup migrations
+  Infrastructure/   Rate limiting, forwarded headers, JSON enums, OpenAPI security scheme, startup migrations
   Program.cs        Service registration and middleware pipeline
 tests/TaskFlow.Api.Tests/
   TaskFlowApiFactory.cs   In-memory test host (SQLite + fake clock)
@@ -136,5 +151,5 @@ tests/TaskFlow.Api.Tests/
 
 - Identity's email confirmation and password reset endpoints exist, but no email sender is configured, so no email is sent.
 - SQLite suits a single instance. For several instances, move to PostgreSQL (`Npgsql.EntityFrameworkCore.PostgreSQL`). That means regenerating the migrations and replacing the SQLite `NOCASE` collation with a case-insensitive one for PostgreSQL. The services and controllers stay the same.
-- Behind a reverse proxy, enable forwarded headers so per-IP rate limiting sees the client's address, not the proxy's.
+- Registration reveals whether an email already has an account, and five wrong passwords lock an account for 5 minutes even if someone else typed them. Both are Identity defaults; avoiding them needs email confirmation and a softer throttle.
 - Concurrent edits are last-write-wins. ETags with `If-Match` would turn conflicting edits into `412 Precondition Failed`.

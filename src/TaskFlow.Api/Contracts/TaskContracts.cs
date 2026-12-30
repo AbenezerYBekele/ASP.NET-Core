@@ -28,6 +28,7 @@ public sealed class TaskStatusRequest
 
 public sealed class TaskQuery : PagedQuery
 {
+    public const string DefaultSort = "-createdAt";
     public const string SortPattern = "^-?(createdAt|dueDate|priority|title)$";
 
     public TaskItemStatus? Status { get; init; }
@@ -43,10 +44,10 @@ public sealed class TaskQuery : PagedQuery
 
     /// <summary>
     /// createdAt, dueDate, priority or title. Prefix with "-" for descending order.
-    /// Tasks without a due date always sort last.
+    /// Tasks without a due date always sort last. Defaults to -createdAt.
     /// </summary>
     [RegularExpression(SortPattern, ErrorMessage = "Sort must be createdAt, dueDate, priority or title, optionally prefixed with '-'.")]
-    public string Sort { get; init; } = "-createdAt";
+    public string? Sort { get; init; }
 }
 
 public sealed record TaskResponse(

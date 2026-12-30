@@ -202,6 +202,9 @@ public sealed class TasksTests(TaskFlowApiFactory factory) : IClassFixture<TaskF
     [Theory]
     [InlineData("""{ "title": "x", "priority": "Urgent" }""")]
     [InlineData("""{ "title": "x", "priority": 2 }""")]
+    [InlineData("""{ "title": "x", "priority": "2" }""")]
+    [InlineData("""{ "title": "x", "priority": "Medium, High" }""")]
+    [InlineData("""{ "title": "x", "priority": "Low, High" }""")]
     public async Task Create_rejects_unknown_or_numeric_enum_values_with_a_single_clear_error(string json)
     {
         var client = await factory.CreateUserClientAsync();
@@ -214,6 +217,37 @@ public sealed class TasksTests(TaskFlowApiFactory factory) : IClassFixture<TaskF
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(["$.priority"], await response.ReadValidationErrorKeysAsync());
         Assert.DoesNotContain("TaskFlow.Api", await response.Content.ReadAsStringAsync());
+
+        // Nothing was stored, and the list still works.
+        Assert.Empty((await ListAsync(client, project.Id, "")).Items);
+    }
+
+    [Fact]
+    public async Task Combined_status_names_are_rejected_and_leave_the_task_unchanged()
+    {
+        var client = await factory.CreateUserClientAsync();
+        var project = await client.CreateProjectAsync();
+        var task = await client.CreateTaskAsync(project.Id, new { title = "x" });
+        var url = $"/api/projects/{project.Id}/tasks/{task.Id}";
+
+        var patch = await client.PatchJsonAsync($"{url}/status", new { status = "InProgress, Done" });
+        var put = await client.PutJsonAsync(url, new { title = "x", status = "InProgress, Done" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, patch.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        Assert.Equal(TaskItemStatus.Todo, (await (await client.GetAsync(url)).ReadAsync<TaskResponse>()).Status);
+    }
+
+    [Theory]
+    [InlineData("sort=")]
+    [InlineData("sort=%20")]
+    public async Task An_empty_sort_uses_the_default_order(string query)
+    {
+        var (client, projectId) = await ProjectWithTasksAsync(new { title = "older" }, new { title = "newer" });
+
+        var page = await ListAsync(client, projectId, query);
+
+        Assert.Equal(["newer", "older"], page.Items.Select(t => t.Title));
     }
 
     [Fact]
