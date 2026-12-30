@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Api.Contracts;
 using TaskFlow.Api.Data;
@@ -64,7 +65,10 @@ public sealed class ProjectService(AppDbContext db, TimeProvider clock)
         };
 
         db.Projects.Add(project);
-        await db.SaveChangesAsync(ct);
+        if (!await TrySaveUniqueNameAsync(ct))
+        {
+            return NameConflict(name);
+        }
 
         return ServiceResult<ProjectResponse>.Ok(ToResponseInMemory(project));
     }
@@ -86,7 +90,10 @@ public sealed class ProjectService(AppDbContext db, TimeProvider clock)
         project.Name = name;
         project.Description = Text.NullIfBlank(request.Description);
         project.UpdatedAt = clock.GetUtcNow().UtcDateTime;
-        await db.SaveChangesAsync(ct);
+        if (!await TrySaveUniqueNameAsync(ct))
+        {
+            return NameConflict(name);
+        }
 
         var updated = await GetAsync(userId, id, ct);
         return ServiceResult<ProjectResponse>.Ok(updated!);
@@ -138,6 +145,25 @@ public sealed class ProjectService(AppDbContext db, TimeProvider clock)
     // The Name column uses the NOCASE collation, so this comparison ignores case.
     private Task<bool> IsNameTakenAsync(string userId, string name, int? exceptProjectId, CancellationToken ct) =>
         db.Projects.AnyAsync(p => p.OwnerId == userId && p.Name == name && p.Id != exceptProjectId, ct);
+
+    /// <returns>
+    /// false if another request took the name after <see cref="IsNameTakenAsync"/> ran.
+    /// The unique index on (OwnerId, Name) is what guarantees uniqueness; the earlier check only avoids most failed writes.
+    /// </returns>
+    private async Task<bool> TrySaveUniqueNameAsync(CancellationToken ct)
+    {
+        const int sqliteConstraintUnique = 2067; // SQLITE_CONSTRAINT_UNIQUE
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: sqliteConstraintUnique })
+        {
+            return false;
+        }
+    }
 
     private static ServiceResult<ProjectResponse> NameConflict(string name) =>
         ServiceResult<ProjectResponse>.Conflict($"You already have a project named '{name}'.");
